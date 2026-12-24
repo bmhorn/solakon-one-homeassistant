@@ -1,5 +1,6 @@
 """Tests for writing values: register encoding and write errors reaching the caller."""
 
+import asyncio
 from typing import Any, cast
 import json
 from pathlib import Path
@@ -27,7 +28,17 @@ class _FakeClient:
     def __init__(self, error: bool = False) -> None:
         self.connected = True
         self.error = error
+        # Whether connect() succeeds, and how often it was called
+        self.reachable = False
+        self.connects = 0
         self.registers: dict[int, int] = {}
+
+    async def connect(self):
+        self.connects += 1
+        # Let other tasks run, like a real connection attempt
+        await asyncio.sleep(0)
+        self.connected = self.reachable
+        return self.connected
 
     def _result(self):
         return SimpleNamespace(isError=lambda: self.error)
@@ -118,6 +129,59 @@ async def test_write_without_connection_raises() -> None:
 
     assert err.value.translation_key == "not_connected"
     assert client.registers == {}
+
+
+async def test_write_reconnects_a_lost_connection() -> None:
+    client = _FakeClient()
+    client.connected = False
+    client.reachable = True
+    hub = make_hub(client)
+
+    await hub.async_write_value("minimum_soc", 20)
+
+    assert client.registers == {REGISTERS["minimum_soc"]["address"]: 20}
+
+
+async def test_poll_and_write_share_one_new_connection() -> None:
+    client = _FakeClient()
+    client.connected = False
+    client.reachable = True
+    hub = make_hub(client)
+
+    await asyncio.gather(
+        hub.async_read_registers(), hub.async_write_value("minimum_soc", 20)
+    )
+
+    assert client.connects == 1
+
+
+async def test_only_the_hub_reconnects() -> None:
+    """The Modbus client must not open a second connection in the background."""
+    connections: list[asyncio.StreamWriter] = []
+
+    async def accept(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        connections.append(writer)
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", port, 1, 30)
+    try:
+        assert await hub._async_connect()
+        await asyncio.sleep(0.05)
+        connections[0].close()
+        # Longer than the default reconnect delay of the client (0.1 s)
+        await asyncio.sleep(0.3)
+        assert not hub.connected
+        assert len(connections) == 1
+
+        assert await hub._async_connect()
+        await asyncio.sleep(0.3)
+        assert len(connections) == 2
+    finally:
+        await hub.async_close()
+        for writer in connections:
+            writer.close()
+        server.close()
 
 
 @pytest.fixture

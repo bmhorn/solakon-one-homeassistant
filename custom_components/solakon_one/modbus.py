@@ -208,6 +208,9 @@ class SolakonModbusHub:
             host=self._host,
             port=self._port,
             timeout=5,
+            # The hub reconnects itself. The client's own reconnect task would
+            # open a second connection next to the one the hub already opened.
+            reconnect_delay=0,
         )
         # Pre-compute batched register groups for efficient reading
         self._static_batches = compute_register_batches(REGISTERS, static=True)
@@ -246,6 +249,16 @@ class SolakonModbusHub:
         """Check if client is connected."""
         return self._client is not None and self._client.connected
 
+    async def _async_connect(self) -> bool:
+        """Connect unless already connected, return if there is a connection.
+
+        The lock keeps a poll and a write from connecting at the same time.
+        """
+        async with self._lock:
+            if not self.connected:
+                await self._client.connect()
+            return self.connected
+
     async def async_setup(self) -> None:
         """Set up the Modbus connection."""
         try:
@@ -254,9 +267,7 @@ class SolakonModbusHub:
             )
 
             # Connect to the device
-            await self._client.connect()
-
-            if self._client.connected:
+            if await self._async_connect():
                 _LOGGER.info(f"Successfully connected to {self._host}:{self._port}")
 
                 # Test the connection with a simple read
@@ -591,7 +602,7 @@ class SolakonModbusHub:
         """Write a value to the register of key, raise if it was not written."""
         words = encode_register_value(key, value)
         address = cast(int, REGISTERS[key]["address"])
-        if not self.connected:
+        if not self.connected and not await self._async_connect():
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="not_connected",
