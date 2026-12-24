@@ -58,6 +58,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> b
     async_remove_leftover_devices(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if control.enabled or control.off_pending:
+        # Restored by the switch: act on it now, not a whole scan interval later
+        await coordinator.async_request_refresh()
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
     return True

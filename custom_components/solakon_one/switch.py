@@ -46,12 +46,9 @@ async def async_setup_entry(
                 config_entry,
                 device_info,
                 HOME_ASSISTANT_CONTROL_DESCRIPTION,
-            )
+            ),
+            BackupOutletSwitch(config_entry, device_info, BACKUP_OUTLET_DESCRIPTION),
         ]
-    )
-    async_add_entities(
-        [BackupOutletSwitch(config_entry, device_info, BACKUP_OUTLET_DESCRIPTION)],
-        True,
     )
 
 
@@ -149,8 +146,8 @@ class BackupOutletSwitch(SolakonEntity, SwitchEntity):
         self.entity_description = description
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_from_data(self) -> None:
+        """Take over the value from the coordinator data."""
         value = (self.coordinator.data or {}).get(BACKUP_OUTLET_REGISTER)
         if value == BACKUP_OUTLET_OFF:
             self._attr_is_on = False
@@ -160,7 +157,6 @@ class BackupOutletSwitch(SolakonEntity, SwitchEntity):
             if value is not None:
                 _LOGGER.warning(f"Unknown value {value} for {BACKUP_OUTLET_REGISTER}")
             self._attr_is_on = None
-        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:

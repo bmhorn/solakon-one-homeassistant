@@ -664,8 +664,7 @@ async def async_setup_entry(
         )
         for description in SENSOR_ENTITY_DESCRIPTIONS
     )
-    if entities:
-        async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class SolakonSensor(SolakonEntity, SensorEntity):
@@ -689,8 +688,8 @@ class SolakonSensor(SolakonEntity, SensorEntity):
             self._attr_translation_key = self.entity_description.translation_key
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_from_data(self) -> None:
+        """Take over the value from the coordinator data."""
         key = (
             self.entity_description.data_key
             if self.entity_description.data_key
@@ -712,8 +711,6 @@ class SolakonSensor(SolakonEntity, SensorEntity):
                 self._attr_native_value = value
         else:
             self._attr_native_value = None
-
-        self.async_write_ha_state()
 
     def _is_counter_glitch(self, value: Any) -> bool:
         """Return if a lifetime counter reading is lower than the last one."""

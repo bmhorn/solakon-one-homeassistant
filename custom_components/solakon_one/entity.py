@@ -1,5 +1,6 @@
 """Entities for the Solakon ONE integration."""
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -39,3 +40,18 @@ class SolakonEntity(CoordinatorEntity, Entity):
             if (serial_number := device_info.get("serial_number"))
             else None,
         )
+
+    async def async_added_to_hass(self) -> None:
+        """Start with the values of the last poll instead of as unavailable."""
+        await super().async_added_to_hass()
+        self._update_from_data()
+
+    @callback
+    def _update_from_data(self) -> None:
+        """Take over the values from the coordinator data."""
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._update_from_data()
+        super()._handle_coordinator_update()

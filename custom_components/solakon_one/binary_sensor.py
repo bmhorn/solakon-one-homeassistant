@@ -83,8 +83,7 @@ async def async_setup_entry(
         )
         for description in BINARY_SENSOR_ENTITY_DESCRIPTIONS
     )
-    if entities:
-        async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class SolakonBinarySensor(SolakonEntity, BinarySensorEntity):
@@ -104,8 +103,8 @@ class SolakonBinarySensor(SolakonEntity, BinarySensorEntity):
         self.entity_description = description
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_from_data(self) -> None:
+        """Take over the value from the coordinator data."""
         key = (
             self.entity_description.data_key
             if self.entity_description.data_key
@@ -120,8 +119,6 @@ class SolakonBinarySensor(SolakonEntity, BinarySensorEntity):
                 self._attr_is_on = value
         else:
             self._attr_is_on = None
-
-        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:

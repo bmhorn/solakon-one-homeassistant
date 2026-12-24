@@ -46,8 +46,7 @@ async def async_setup_entry(
                 device_info,
                 REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
             )
-        ],
-        True,
+        ]
     )
 
 
@@ -71,8 +70,8 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
         self.entity_description = description
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_from_data(self) -> None:
+        """Take over the value from the coordinator data."""
         if self.coordinator.data and self._register_key in self.coordinator.data:
             raw_value = self.coordinator.data[self._register_key]
 
@@ -91,8 +90,6 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
                 self._attr_current_option = None  # type: ignore[assignment]
         else:
             self._attr_current_option = None  # type: ignore[assignment]
-
-        self.async_write_ha_state()
 
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""

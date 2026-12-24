@@ -160,8 +160,7 @@ async def async_setup_entry(
             CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION,
         )
     )
-    if entities:
-        async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class SolakonNumber(SolakonEntity, NumberEntity):
@@ -179,8 +178,8 @@ class SolakonNumber(SolakonEntity, NumberEntity):
         self.entity_description = description
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_from_data(self) -> None:
+        """Take over the value from the coordinator data."""
         if (
             self.coordinator.data
             and self.entity_description.key in self.coordinator.data
@@ -200,8 +199,6 @@ class SolakonNumber(SolakonEntity, NumberEntity):
                 self._attr_native_value = None  # type: ignore[assignment]
         else:
             self._attr_native_value = None  # type: ignore[assignment]
-
-        self.async_write_ha_state()
 
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
