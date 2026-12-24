@@ -5,6 +5,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pymodbus.exceptions import ModbusIOException
 
 from custom_components.solakon_one import modbus, polling
 from custom_components.solakon_one.binary_sensor import (
@@ -255,3 +256,59 @@ def test_control_registers_are_always_polled() -> None:
 def test_backup_outlet_register_is_always_polled() -> None:
     """The switch reads it; there is no select for the register any more."""
     assert "eps_output" in polling.CONTROL_KEYS
+
+
+class _SilentClient(_FakeClient):
+    """Fake client that gets no answer for the given addresses (all if None)."""
+
+    def __init__(self, silent: set[int] | None = None) -> None:
+        super().__init__()
+        self.silent = silent
+
+    async def read_holding_registers(self, address, count, device_id):
+        if self.silent is None or address in self.silent:
+            self.reads.append(address)
+            raise ModbusIOException("No response received")
+        return await super().read_holding_registers(address, count, device_id)
+
+
+async def test_read_stops_when_the_device_does_not_answer() -> None:
+    """Every further batch would keep writes waiting for another timeout."""
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    client = _SilentClient()
+    hub._client = cast(Any, client)
+    hub._static_data = {"model_name": "x"}
+
+    with pytest.raises(ReadFailed):
+        await hub.async_read_registers()
+
+    assert len(client.reads) == modbus.MAX_UNANSWERED_BATCHES
+
+
+async def test_one_unanswered_batch_does_not_stop_the_read() -> None:
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    # Two unanswered batches, but not in a row
+    silent = [hub._dynamic_batches[0], hub._dynamic_batches[2]]
+    client = _SilentClient({b["address"] for b in silent})
+    hub._client = cast(Any, client)
+    hub._static_data = {"model_name": "x"}
+
+    data = await hub.async_read_registers()
+
+    missing = {k[0] for b in silent for k in b["keys"]}
+    assert set(REGISTERS) - set(data) >= missing
+    for batch in (*hub._dynamic_batches, *hub._slow_batches):
+        assert batch["address"] in client.reads
+    assert "pv_total_energy" in data
+
+
+async def test_error_responses_do_not_stop_the_read() -> None:
+    """The device answers, it only rejects the registers."""
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    rejected = {b["address"] for b in hub._dynamic_batches[:3]}
+    hub._client = cast(Any, _FailingClient(rejected))
+    hub._static_data = {"model_name": "x"}
+
+    data = await hub.async_read_registers()
+
+    assert {k[0] for k in hub._dynamic_batches[3]["keys"]} <= set(data)

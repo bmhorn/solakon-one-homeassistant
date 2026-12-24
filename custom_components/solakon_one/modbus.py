@@ -40,6 +40,10 @@ _CONTIGUOUS_SPANS: tuple[tuple[int, int], ...] = ((39053, 39153), (39201, 39287)
 SLOW_INTERVAL = 60.0
 # Slow values are dropped when their last successful read is older than this
 SLOW_MAX_AGE = 3 * SLOW_INTERVAL
+# A read stops after this many batches in a row without any answer: the device
+# hangs, and every further batch would hold the lock for another timeout. One
+# alone may be a register block that a firmware doesn't answer.
+MAX_UNANSWERED_BATCHES = 2
 
 
 # Writable register types: number of registers and the raw value range
@@ -205,6 +209,8 @@ class SolakonModbusHub:
         self.scan_interval = scan_interval
         self._lock = asyncio.Lock()
         self._client = AsyncModbusTcpClient(
+            # One retry instead of three: a write has to wait for a running read
+            retries=1,
             host=self._host,
             port=self._port,
             timeout=5,
@@ -370,10 +376,15 @@ class SolakonModbusHub:
 
     async def _async_read_batches(
         self, batches: list[dict[str, Any]]
-    ) -> tuple[dict[str, Any], int]:
-        """Read register batches, return the processed values and the batches read."""
+    ) -> tuple[dict[str, Any], int, bool]:
+        """Read register batches.
+
+        Returns the processed values, the number of batches read and whether the
+        device kept answering. If it doesn't, the remaining batches are skipped.
+        """
         data: dict[str, Any] = {}
         read = 0
+        unanswered = 0
 
         for batch in batches:
             batch_start = time.monotonic()
@@ -388,6 +399,8 @@ class SolakonModbusHub:
                     count=batch_count,
                     device_id=self._device_id,
                 )
+                # An error response is an answer, too
+                unanswered = 0
 
                 if result.isError():
                     _LOGGER.debug(
@@ -408,6 +421,7 @@ class SolakonModbusHub:
                         data[key] = value
 
             except Exception as err:
+                unanswered += 1
                 _LOGGER.debug(
                     "Failed to read batch at address %d (count=%d, keys=%s): %s",
                     batch_addr,
@@ -425,7 +439,11 @@ class SolakonModbusHub:
                     batch_elapsed,
                 )
 
-        return data, read
+            if unanswered >= MAX_UNANSWERED_BATCHES:
+                _LOGGER.debug("Device does not answer, skipping the remaining batches")
+                return data, read, False
+
+        return data, read, True
 
     async def _async_read_static_registers(self) -> None:
         """Read static registers (device info) once per connection."""
@@ -436,7 +454,9 @@ class SolakonModbusHub:
         start = time.monotonic()
 
         async with self._lock:
-            self._static_data, _ = await self._async_read_batches(self._static_batches)
+            self._static_data, _, _ = await self._async_read_batches(
+                self._static_batches
+            )
 
         elapsed = time.monotonic() - start
         _LOGGER.debug(
@@ -464,13 +484,19 @@ class SolakonModbusHub:
 
         async with self._lock:
             lock_start = time.monotonic()
-            data, fast_read = await self._async_read_batches(self._dynamic_batches)
+            data, fast_read, answering = await self._async_read_batches(
+                self._dynamic_batches
+            )
             batch_count = len(self._dynamic_batches)
-            if self._slow_batches and (
-                self._slow_read_at is None
-                or lock_start - self._slow_read_at >= SLOW_INTERVAL
+            if (
+                answering
+                and self._slow_batches
+                and (
+                    self._slow_read_at is None
+                    or lock_start - self._slow_read_at >= SLOW_INTERVAL
+                )
             ):
-                slow_data, _ = await self._async_read_batches(self._slow_batches)
+                slow_data, _, _ = await self._async_read_batches(self._slow_batches)
                 if slow_data:
                     self._slow_data = slow_data
                     self._slow_read_at = lock_start
